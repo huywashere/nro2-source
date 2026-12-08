@@ -1,0 +1,10 @@
+/build/
+/out/
+/runtime-classes/
+/nbproject/private/
+/Config.properties
+/data/
+*.log
+*.bak-*
+.DS_Store
+Thumbs.db
