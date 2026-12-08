@@ -11,6 +11,7 @@ import javax.crypto.spec.PBEKeySpec;
 public final class GamePassword {
 
     private static final String PREFIX = "pbkdf2-sha256";
+    private static final String LEGACY_WEB_PREFIX = "pbkdf2";
     private static final int ITERATIONS = 210000;
     private static final int SALT_LENGTH = 16;
     private static final int KEY_LENGTH = 32;
@@ -37,35 +38,44 @@ public final class GamePassword {
             return false;
         }
 
-        if (!storedPassword.startsWith(PREFIX + "$")) {
+        boolean canonical = storedPassword.startsWith(PREFIX + "$");
+        boolean legacyWeb = storedPassword.startsWith(LEGACY_WEB_PREFIX + "$");
+        if (!canonical && !legacyWeb) {
             return MessageDigest.isEqual(
                     storedPassword.getBytes(StandardCharsets.UTF_8),
                     password.getBytes(StandardCharsets.UTF_8));
         }
 
         String[] parts = storedPassword.split("\\$", -1);
-        if (parts.length != 4 || !PREFIX.equals(parts[0])) {
+        if (parts.length != 4) {
             return false;
         }
 
         try {
-            if (Integer.parseInt(parts[1]) != ITERATIONS) {
+            int iterations = Integer.parseInt(parts[1]);
+            if ((canonical && iterations != ITERATIONS)
+                    || (legacyWeb && (iterations < 120000 || iterations > 1000000))) {
                 return false;
             }
-            byte[] salt = Base64.getDecoder().decode(parts[2]);
-            byte[] expectedKey = Base64.getDecoder().decode(parts[3]);
+            Base64.Decoder decoder = canonical ? Base64.getDecoder() : Base64.getUrlDecoder();
+            byte[] salt = decoder.decode(parts[2]);
+            byte[] expectedKey = decoder.decode(parts[3]);
             if (salt.length != SALT_LENGTH || expectedKey.length != KEY_LENGTH) {
                 return false;
             }
-            return MessageDigest.isEqual(expectedKey, deriveKey(password, salt));
+            return MessageDigest.isEqual(expectedKey, deriveKey(password, salt, iterations));
         } catch (IllegalArgumentException ex) {
             return false;
         }
     }
 
     private static byte[] deriveKey(String password, byte[] salt) {
+        return deriveKey(password, salt, ITERATIONS);
+    }
+
+    private static byte[] deriveKey(String password, byte[] salt, int iterations) {
         char[] passwordChars = password.toCharArray();
-        PBEKeySpec spec = new PBEKeySpec(passwordChars, salt, ITERATIONS, KEY_LENGTH * 8);
+        PBEKeySpec spec = new PBEKeySpec(passwordChars, salt, iterations, KEY_LENGTH * 8);
         try {
             return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                     .generateSecret(spec)
