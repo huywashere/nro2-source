@@ -24,6 +24,11 @@ import nro.models.utils.Util;
 import nro.models.data.DataGame;
 import nro.models.network.MySession;
 import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import nro.models.map.service.ChangeMapService;
 import nro.models.services_func.UseItem;
 import nro.models.services_func.Input;
@@ -60,6 +65,8 @@ import nro.models.shop_ky_gui.ConsignShopService;
  */
 
 public class Controller implements IMessageHandler {
+
+    private static final ConcurrentHashMap<String, Long> REGISTER_ATTEMPTS = new ConcurrentHashMap<>();
 
     private int errors;
 
@@ -195,9 +202,8 @@ public class Controller implements IMessageHandler {
                     }
                     break;
                 case 42:
-//                    //Đăng ký tài khoản nhanh
-//                    Service.gI().regisAccount(_session, _msg);
-//                    break;
+                    registerAccount(_session, _msg);
+                    break;
                 case -127:
                     if (player != null) {
                         LuckyRound.gI().readOpenBall(player, _msg);
@@ -734,6 +740,51 @@ public class Controller implements IMessageHandler {
                 session.disconnect();
 //                Logger.logException(Controller.class, e);
             }
+        }
+    }
+
+    private void registerAccount(MySession session, Message msg) {
+        if (session.player != null) {
+            Service.gI().sendThongBaoOK(session, "Hãy đăng xuất trước khi tạo tài khoản.");
+            return;
+        }
+        try {
+            String username = msg.reader().readUTF().trim();
+            String password = msg.reader().readUTF();
+            if (!username.matches("[A-Za-z0-9_]{4,12}") || password.length() < 6 || password.length() > 100) {
+                Service.gI().sendThongBaoOK(session, "Tên tài khoản cần 4-12 ký tự; mật khẩu cần 6-100 ký tự.");
+                return;
+            }
+            String ip = session.ipAddress == null ? "" : session.ipAddress;
+            long now = System.currentTimeMillis();
+            Long previous = REGISTER_ATTEMPTS.put(ip, now);
+            if (previous != null && now - previous < 10_000L) {
+                Service.gI().sendThongBaoOK(session, "Vui lòng đợi 10 giây trước khi thử lại.");
+                return;
+            }
+            if (REGISTER_ATTEMPTS.size() > 10000) {
+                REGISTER_ATTEMPTS.entrySet().removeIf(e -> now - e.getValue() > 600_000L);
+            }
+            try (Connection connection = LocalManager.getConnection();
+                 PreparedStatement insert = connection.prepareStatement(
+                         "INSERT INTO account (username, password, email, token, xsrf_token, newpass, ip_address) VALUES (?, ?, '', ?, ?, '', ?)")) {
+                insert.setString(1, username);
+                insert.setString(2, password);
+                insert.setString(3, UUID.randomUUID().toString().replace("-", ""));
+                insert.setString(4, UUID.randomUUID().toString().replace("-", ""));
+                insert.setString(5, ip);
+                insert.executeUpdate();
+                Service.gI().sendThongBaoOK(session, "Tạo tài khoản thành công. Hãy đăng nhập.");
+            } catch (SQLException ex) {
+                if (ex.getErrorCode() == 1062) {
+                    Service.gI().sendThongBaoOK(session, "Tài khoản đã tồn tại.");
+                } else {
+                    Logger.logException(Controller.class, ex);
+                    Service.gI().sendThongBaoOK(session, "Không thể tạo tài khoản lúc này.");
+                }
+            }
+        } catch (IOException ex) {
+            Service.gI().sendThongBaoOK(session, "Yêu cầu đăng ký không hợp lệ.");
         }
     }
 

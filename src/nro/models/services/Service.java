@@ -1822,7 +1822,7 @@ public class Service {
                 stored = rs.getString(1);
             }
             try (java.sql.PreparedStatement update = con.prepareStatement("UPDATE account SET password=? WHERE id=? AND password=?")) {
-                update.setString(1, nro.models.utils.GamePassword.hash(newPass));
+                update.setString(1, newPass);
                 update.setInt(2, player.getSession().userId);
                 update.setString(3, stored);
                 if (update.executeUpdate() != 1) throw new IllegalStateException("Password changed concurrently");
